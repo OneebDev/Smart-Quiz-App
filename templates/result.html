@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>QuizMaster - Results</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script id="firebase-data" type="application/json">{{ config|tojson }}</script>
+    <script>const firebaseConfig = JSON.parse(document.getElementById('firebase-data').textContent);</script>
+    <style>
+        .detailed-answers {
+            margin-top: 2rem;
+            display: flex;
+            flex-direction: column;
+            gap: 1rem;
+        }
+        .answer-card {
+            background: var(--card-bg);
+            border-radius: 12px;
+            padding: 1.5rem;
+            border-left: 4px solid var(--border);
+        }
+        .answer-card.correct {
+            border-left-color: var(--success);
+            background: rgba(34, 197, 94, 0.05);
+        }
+        .answer-card.wrong {
+            border-left-color: var(--danger);
+            background: rgba(239, 68, 68, 0.05);
+        }
+        .answer-option {
+            padding: 0.5rem;
+            margin: 0.3rem 0;
+            border-radius: 6px;
+            background: rgba(255,255,255,0.03);
+        }
+        .answer-option.selected {
+            background: rgba(239, 68, 68, 0.2);
+            border: 1px solid var(--danger);
+        }
+        .answer-option.correct-ans {
+            background: rgba(34, 197, 94, 0.2);
+            border: 1px solid var(--success);
+        }
+    </style>
+</head>
+<body>
+    <script>
+        const savedTheme = localStorage.getItem('theme') || 'dark';
+        document.body.setAttribute('data-theme', savedTheme);
+    </script>
+    <div class="container">
+        <div style="display: flex; justify-content: flex-end; margin-bottom: -2rem; position: relative; z-index: 10;">
+            <button id="theme-btn" class="btn btn-secondary" style="width: auto; padding: 0.5rem; font-size: 1.2rem;">☀️</button>
+        </div>
+        <div class="result-container">
+            <h1 id="result-message">Quiz Completed!</h1>
+            <div class="score-display">
+                <div class="score-value" id="score-value">-</div>
+                <div class="score-label">Your Score</div>
+            </div>
+            <p class="category-badge" id="category-badge">-</p>
+            <p id="performance-text" style="color: var(--text-muted); margin-top: 1rem;">-</p>
+            
+            <div class="detailed-answers" id="detailed-answers">
+                <h3 style="color: var(--primary); margin-top: 2rem;">Detailed Score Card</h3>
+                <p style="color: var(--text-muted);">Loading your answers...</p>
+            </div>
+
+            <div style="display: flex; gap: 10px; justify-content: center; margin-top: 2rem;">
+                <a href="/dashboard" class="btn btn-secondary">Back to Dashboard</a>
+                <button id="viewScoreCard" class="btn" style="display: none;">View Score Card</button>
+            </div>
+        </div>
+    </div>
+
+    <script type="module">
+        import { auth, onAuthStateChanged, db, doc, getDoc } from "{{ url_for('static', filename='js/firebase-config.js') }}";
+
+        const urlParams = new URLSearchParams(window.location.search);
+        const score = parseInt(urlParams.get('score')) || 0;
+        const total = parseInt(urlParams.get('total')) || 0;
+        const category = urlParams.get('category') || 'Unknown';
+        const scoreId = urlParams.get('scoreId');
+
+        // Display basic score
+        document.getElementById('score-value').textContent = `${score} / ${total}`;
+        document.getElementById('category-badge').textContent = category;
+
+        const percentage = total > 0 ? (score / total) * 100 : 0;
+        let message = '';
+        if (percentage >= 80) message = '🎉 Excellent! Outstanding performance!';
+        else if (percentage >= 60) message = '👍 Good job! Keep it up!';
+        else if (percentage >= 40) message = '📚 Not bad! Practice more to improve.';
+        else message = '💪 Keep practicing! You can do better!';
+        
+        document.getElementById('performance-text').textContent = message;
+
+        // Load detailed answers if scoreId is available
+        // Wrap in auth listener to ensure permissions if rules require auth
+        onAuthStateChanged(auth, (user) => {
+            if (scoreId) {
+                // If user is logged in (user or admin), try to fetch
+                if (user) {
+                    loadDetailedAnswers(scoreId);
+                } else {
+                    // Start fetch anyway? If rules allow public read, this works.
+                    // If rules require auth, this fails.
+                    // Better to try.
+                    loadDetailedAnswers(scoreId);
+                }
+            } else {
+                document.getElementById('detailed-answers').innerHTML = '<p style="color: var(--text-muted);">Detailed score card not available (ID missing).</p>';
+            }
+        });
+
+        async function loadDetailedAnswers(id) {
+            try {
+                const scoreDoc = await getDoc(doc(db, "scores", id));
+                
+                if (!scoreDoc.exists()) {
+                    document.getElementById('detailed-answers').innerHTML = '<p style="color: var(--danger);">Score card not found.</p>';
+                    return;
+                }
+
+                const data = scoreDoc.data();
+                const answers = data.detailedAnswers || [];
+
+                if (answers.length === 0) {
+                    document.getElementById('detailed-answers').innerHTML = '<p style="color: var(--text-muted);">No detailed answers stored for this quiz.</p>';
+                    return;
+                }
+
+                let html = '<h3 style="color: var(--primary); margin-bottom: 1rem;">📝 Detailed Score Card</h3>';
+                
+                answers.forEach((ans, index) => {
+                    const isCorrect = ans.isCorrect;
+                    html += `
+                        <div class="answer-card ${isCorrect ? 'correct' : 'wrong'}">
+                            <div style="display: flex; justify-content: space-between; align-items: start; margin-bottom: 0.5rem;">
+                                <strong style="color: var(--primary);">Q${index + 1}:</strong>
+                                <span style="color: ${isCorrect ? 'var(--success)' : 'var(--danger)'}; font-weight: bold;">
+                                    ${isCorrect ? '✓ Correct' : '✗ Wrong'}
+                                </span>
+                            </div>
+                            <p style="margin: 0.5rem 0; font-size: 1.05rem;">${ans.question}</p>
+                            <div style="margin-top: 1rem;">
+                                <div class="answer-option ${ans.userAnswer === 'a' ? 'selected' : ''} ${ans.correctAnswer === 'a' ? 'correct-ans' : ''}">
+                                    <strong>A:</strong> ${ans.options.a} ${ans.correctAnswer === 'a' ? '✓' : ''}
+                                </div>
+                                <div class="answer-option ${ans.userAnswer === 'b' ? 'selected' : ''} ${ans.correctAnswer === 'b' ? 'correct-ans' : ''}">
+                                    <strong>B:</strong> ${ans.options.b} ${ans.correctAnswer === 'b' ? '✓' : ''}
+                                </div>
+                                <div class="answer-option ${ans.userAnswer === 'c' ? 'selected' : ''} ${ans.correctAnswer === 'c' ? 'correct-ans' : ''}">
+                                    <strong>C:</strong> ${ans.options.c} ${ans.correctAnswer === 'c' ? '✓' : ''}
+                                </div>
+                                <div class="answer-option ${ans.userAnswer === 'd' ? 'selected' : ''} ${ans.correctAnswer === 'd' ? 'correct-ans' : ''}">
+                                    <strong>D:</strong> ${ans.options.d} ${ans.correctAnswer === 'd' ? '✓' : ''}
+                                </div>
+                            </div>
+                            <p style="margin-top: 0.7rem; font-size: 0.85rem; color: var(--text-muted);">
+                                Your Answer: <strong style="color: ${isCorrect ? 'var(--success)' : 'var(--danger)'};">${ans.userAnswer.toUpperCase()}</strong> | 
+                                Correct Answer: <strong style="color: var(--success);">${ans.correctAnswer.toUpperCase()}</strong>
+                            </p>
+                        </div>
+                    `;
+                });
+
+                document.getElementById('detailed-answers').innerHTML = html;
+            } catch (error) {
+                console.error("Error loading detailed answers:", error);
+                document.getElementById('detailed-answers').innerHTML = `<p style="color: var(--danger);">Error loading score card: ${error.message}</p>`;
+            }
+        }
+    </script>
+    <script>
+        document.getElementById('theme-btn').textContent = localStorage.getItem('theme') === 'light' ? '🌙' : '☀️';
+        document.getElementById('theme-btn').onclick = () => {
+            const current = document.body.getAttribute('data-theme');
+            const newTheme = current === 'light' ? 'dark' : 'light';
+            document.body.setAttribute('data-theme', newTheme);
+            localStorage.setItem('theme', newTheme);
+            document.getElementById('theme-btn').textContent = newTheme === 'light' ? '🌙' : '☀️';
+        };
+    </script>
+</body>
+</html>

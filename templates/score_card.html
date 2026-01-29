@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>QuizMaster - Score Card</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script id="firebase-data" type="application/json">{{ config|tojson }}</script>
+    <script>const firebaseConfig = JSON.parse(document.getElementById('firebase-data').textContent);</script>
+</head>
+<body>
+    <script>
+        const savedTheme = localStorage.getItem('theme') || 'dark';
+        document.body.setAttribute('data-theme', savedTheme);
+    </script>
+    <div class="container">
+        <div style="display: flex; justify-content: space-between; align-items: start;">
+            <h1>Your Score Card</h1>
+            <button id="theme-btn" class="btn btn-secondary" style="width: auto; padding: 0.5rem; font-size: 1.2rem;">☀️</button>
+        </div>
+        <p class="subtitle">Personal performance history.</p>
+        
+        <div style="overflow-x: auto;">
+            <table class="score-table">
+                <thead>
+                    <tr>
+                        <th>Date</th>
+                        <th>Category</th>
+                        <th>Score</th>
+                        <th>Details</th>
+                    </tr>
+                </thead>
+                <tbody id="user-scores-body">
+                    <!-- Loaded via JS -->
+                </tbody>
+            </table>
+        </div>
+
+        <div style="margin-top: 2rem;">
+            <a href="/dashboard" class="btn">Back to Home</a>
+        </div>
+    </div>
+
+    <script type="module">
+        import { auth, db, onAuthStateChanged, collection, query, where, getDocs, doc, getDoc } from "{{ url_for('static', filename='js/firebase-config.js') }}";
+
+        const tbody = document.getElementById('user-scores-body');
+        const urlParams = new URLSearchParams(window.location.search);
+        const targetUserId = urlParams.get('userId');
+
+        onAuthStateChanged(auth, async (user) => {
+            if (!user) {
+                window.location.href = '/login';
+            } else {
+                let targetUid = user.uid;
+                
+                // If viewing another user, verify admin status
+                if (targetUserId && targetUserId !== user.uid) {
+                    try {
+                        const currentUserRef = doc(db, "users", user.uid);
+                        const currentUserSnap = await getDoc(currentUserRef);
+                        
+                        if (currentUserSnap.exists() && currentUserSnap.data().role === 'admin') {
+                            targetUid = targetUserId;
+                            document.querySelector('h1').textContent = "User Score Card (Admin View)";
+                            
+                            // Optional: Fetch target user name
+                            const targetUserDoc = await getDoc(doc(db, "users", targetUid));
+                            if (targetUserDoc.exists()) {
+                                document.querySelector('.subtitle').textContent = `Performance history for ${targetUserDoc.data().name}`;
+                            }
+                        } else {
+                            alert("Unauthorized Access");
+                            window.location.href = '/dashboard';
+                            return;
+                        }
+                    } catch (err) {
+                        console.error("Auth check failed:", err);
+                        return;
+                    }
+                }
+
+                // Fetch scores
+                try {
+                    const q = query(
+                        collection(db, "scores"), 
+                        where("userId", "==", targetUid)
+                    );
+                    const querySnapshot = await getDocs(q);
+                    
+                    if (querySnapshot.empty) {
+                        tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; padding: 2rem;">No scores yet!</td></tr>';
+                        return;
+                    }
+
+                    let scores = [];
+                    querySnapshot.forEach((doc) => {
+                        scores.push({ id: doc.id, ...doc.data() });
+                    });
+
+                    // Sort client-side
+                    scores.sort((a, b) => (b.timestamp?.seconds || 0) - (a.timestamp?.seconds || 0));
+
+                    tbody.innerHTML = '';
+                    scores.forEach((data) => {
+                        const date = data.timestamp ? new Date(data.timestamp.seconds * 1000).toLocaleDateString() : 'Just now';
+                        const hasDetails = data.detailedAnswers && data.detailedAnswers.length > 0;
+
+                        tbody.innerHTML += `
+                            <tr>
+                                <td style="color: var(--text-muted);">${date}</td>
+                                <td><span class="badge badge-gk">${data.category}</span></td>
+                                <td style="font-weight: 600;">${data.score} / ${data.total}</td>
+                                <td>
+                                    ${hasDetails ? 
+                                        `<a href="/result?score=${data.score}&total=${data.total}&category=${encodeURIComponent(data.category)}&scoreId=${data.id}" class="btn" style="padding: 0.3rem 0.8rem; font-size: 0.75rem; width: auto;">View Details</a>` : 
+                                        '<span style="color: var(--text-muted); font-size: 0.75rem;">-</span>'
+                                    }
+                                </td>
+                            </tr>
+                        `;
+                    });
+                } catch (error) {
+                    console.error("Error fetching scores:", error);
+                    tbody.innerHTML = `<tr><td colspan="4" style="text-align:center; color: var(--danger);">Error loading scores: ${error.message}</td></tr>`;
+                }
+            }
+        });
+    </script>
+    <script>
+        document.getElementById('theme-btn').textContent = localStorage.getItem('theme') === 'light' ? '🌙' : '☀️';
+        document.getElementById('theme-btn').onclick = () => {
+            const current = document.body.getAttribute('data-theme');
+            const newTheme = current === 'light' ? 'dark' : 'light';
+            document.body.setAttribute('data-theme', newTheme);
+            localStorage.setItem('theme', newTheme);
+            document.getElementById('theme-btn').textContent = newTheme === 'light' ? '🌙' : '☀️';
+        };
+    </script>
+</body>
+</html>

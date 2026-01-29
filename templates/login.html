@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Login - QuizMaster</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script id="firebase-data" type="application/json">{{ config|tojson }}</script>
+    <script>const firebaseConfig = JSON.parse(document.getElementById('firebase-data').textContent);</script>
+    <style>
+        .tabs {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 2rem;
+            background: var(--card-bg);
+            padding: 5px;
+            border-radius: 12px;
+        }
+        .tab-btn {
+            flex: 1;
+            padding: 10px;
+            border: none;
+            background: transparent;
+            color: var(--text-muted);
+            cursor: pointer;
+            border-radius: 8px;
+            font-weight: 600;
+            transition: all 0.3s;
+        }
+        .tab-btn.active {
+            background: var(--primary);
+            color: white;
+        }
+        .login-content {
+            display: none;
+            animation: fadeIn 0.4s ease;
+        }
+        .login-content.active {
+            display: block;
+        }
+        input {
+            width: 100%;
+            padding: 12px;
+            margin-bottom: 1rem;
+            border-radius: 8px;
+            border: 1px solid var(--border);
+            background: var(--bg);
+            color: var(--text);
+        }
+    </style>
+</head>
+<body>
+    <script>
+        const savedTheme = localStorage.getItem('theme') || 'dark';
+        document.body.setAttribute('data-theme', savedTheme);
+    </script>
+    <div class="container" style="max-width: 450px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
+            <h1>QuizMaster</h1>
+            <button id="theme-btn" class="btn btn-secondary" style="width: auto; padding: 0.5rem; font-size: 1.2rem;">☀️</button>
+        </div>
+        <p class="subtitle">Welcome back.</p>
+
+        <div class="tabs">
+            <button class="tab-btn active" onclick="showTab('user')">User Login</button>
+            <button class="tab-btn" onclick="showTab('admin')">Admin Login</button>
+        </div>
+
+        <!-- User Tab -->
+        <div id="user-login" class="login-content active">
+            <form id="user-form">
+                <input type="email" id="user-email" placeholder="Email Address" required>
+                <input type="password" id="user-password" placeholder="Password" required>
+                <button type="submit" class="btn">Login</button>
+            </form>
+            <div style="margin: 1.5rem 0; text-align: center; color: var(--text-muted); position: relative;">
+                <hr style="border: 0.5px solid var(--border);">
+                <span style="position: absolute; top: -10px; left: 50%; transform: translateX(-50%); background: var(--bg); padding: 0 10px;">OR</span>
+            </div>
+            <button id="user-google" class="btn" style="background: #ffffff; color: #000; display: flex; align-items: center; justify-content: center; gap: 10px;">
+                <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" width="20">
+                Continue with Google
+            </button>
+            <p style="text-align: center; margin-top: 1.5rem; color: var(--text-muted);">
+                Don't have an account?
+            </p>
+            <a href="/signup" class="btn btn-secondary" style="margin-top: 0.5rem;">Create New Account (Sign Up)</a>
+        </div>
+
+        <!-- Admin Tab -->
+        <div id="admin-login" class="login-content">
+            <p style="margin-bottom: 1rem; color: var(--text-muted); font-size: 0.9rem;">Email/Password login only for Admins.</p>
+            <form id="admin-form">
+                <input type="email" id="admin-email" placeholder="Admin Email" required>
+                <input type="password" id="admin-password" placeholder="Password" required>
+                <button type="submit" class="btn">Login as Admin</button>
+            </form>
+        </div>
+    </div>
+
+    <script type="module">
+        import { 
+            auth, googleProvider, signInWithPopup, db, doc, setDoc, getDoc 
+        } from "{{ url_for('static', filename='js/firebase-config.js') }}";
+        import { signInWithEmailAndPassword } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
+
+        window.showTab = (tab) => {
+            document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
+            document.querySelectorAll('.login-content').forEach(content => content.classList.remove('active'));
+            if (tab === 'user') {
+                document.querySelector('[onclick="showTab(\'user\')"]').classList.add('active');
+                document.getElementById('user-login').classList.add('active');
+            } else {
+                document.querySelector('[onclick="showTab(\'admin\')"]').classList.add('active');
+                document.getElementById('admin-login').classList.add('active');
+            }
+        };
+
+        // User Google Login
+        document.getElementById('user-google').onclick = async () => {
+            try {
+                const result = await signInWithPopup(auth, googleProvider);
+                const user = result.user;
+                const userRef = doc(db, "users", user.uid);
+                const userSnap = await getDoc(userRef);
+                if (!userSnap.exists()) {
+                    await setDoc(userRef, {
+                        name: user.displayName,
+                        email: user.email,
+                        role: 'user',
+                        photoURL: user.photoURL
+                    });
+                }
+                window.location.href = '/dashboard';
+            } catch (error) {
+                alert(error.message);
+            }
+        };
+
+        // User Email Login
+        document.getElementById('user-form').onsubmit = async (e) => {
+            e.preventDefault();
+            const email = document.getElementById('user-email').value;
+            const password = document.getElementById('user-password').value;
+            try {
+                await signInWithEmailAndPassword(auth, email, password);
+                window.location.href = '/dashboard';
+            } catch (error) {
+                alert("Invalid user credentials.");
+            }
+        };
+
+        // Admin Email Login
+        document.getElementById('admin-form').onsubmit = async (e) => {
+            e.preventDefault();
+            const email = document.getElementById('admin-email').value;
+            const password = document.getElementById('admin-password').value;
+            try {
+                const result = await signInWithEmailAndPassword(auth, email, password);
+                const user = result.user;
+                const userRef = doc(db, "users", user.uid);
+                const userSnap = await getDoc(userRef);
+                if (userSnap.exists() && userSnap.data().role === 'admin') {
+                    window.location.href = '/admin';
+                } else {
+                    alert("Access denied. Admin privileges required.");
+                    await auth.signOut();
+                }
+            } catch (error) {
+                alert("Invalid Admin Credentials.");
+            }
+        };
+
+        // Theme Toggle Logic
+        document.getElementById('theme-btn').textContent = localStorage.getItem('theme') === 'light' ? '🌙' : '☀️';
+        document.getElementById('theme-btn').onclick = () => {
+            const current = document.body.getAttribute('data-theme');
+            const newTheme = current === 'light' ? 'dark' : 'light';
+            document.body.setAttribute('data-theme', newTheme);
+            localStorage.setItem('theme', newTheme);
+            document.getElementById('theme-btn').textContent = newTheme === 'light' ? '🌙' : '☀️';
+        };
+    </script>
+</body>
+</html>

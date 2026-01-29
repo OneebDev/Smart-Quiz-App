@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>QuizMaster - Dashboard</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script id="firebase-data" type="application/json">{{ config|tojson }}</script>
+    <script>const firebaseConfig = JSON.parse(document.getElementById('firebase-data').textContent);</script>
+</head>
+<body>
+    <script>
+        const savedTheme = localStorage.getItem('theme') || 'dark';
+        document.body.setAttribute('data-theme', savedTheme);
+    </script>
+    <div class="container">
+        <div class="header-flex">
+            <div>
+                <h1 style="text-align: left; margin: 0;">QuizMaster</h1>
+                <p id="user-greeting" style="text-align: left; margin: 0; color: var(--text-muted);">Welcome back!</p>
+            </div>
+            <div style="display: flex; gap: 10px; align-items: center;">
+                <button id="theme-btn" class="btn btn-secondary" style="width: auto; padding: 0.5rem; font-size: 1.2rem;">☀️</button>
+                <a href="/admin" id="admin-link" class="btn btn-secondary" style="display: none; width: auto; font-size: 0.8rem;">Admin Panel ⚙️</a>
+                <button id="logout-btn" class="btn" style="width: auto; padding: 0.5rem 1rem;">Logout</button>
+            </div>
+        </div>
+        
+        <p class="subtitle">Select a category and start your quiz!</p>
+        
+        <div class="category-grid" id="category-grid">
+            <!-- Categories will be loaded from Firebase -->
+        </div>
+
+        <div style="display: flex; gap: 1rem; margin-top: 2rem;">
+            <a href="/score_card" class="btn btn-secondary">My Score Card 📊</a>
+        </div>
+    </div>
+
+    <script type="module">
+        import { auth, db, onAuthStateChanged, signOut, doc, getDoc, collection, getDocs } from "{{ url_for('static', filename='js/firebase-config.js') }}";
+
+        const greeting = document.getElementById('user-greeting');
+        const adminLink = document.getElementById('admin-link');
+        const logoutBtn = document.getElementById('logout-btn');
+        const categoryGrid = document.getElementById('category-grid');
+        const themeBtn = document.getElementById('theme-btn');
+
+        // Theme Logic
+        // Initial state set by top script, just sync button
+        const currentTheme = document.body.getAttribute('data-theme') || 'dark';
+        themeBtn.textContent = currentTheme === 'light' ? '🌙' : '☀️';
+
+        themeBtn.onclick = () => {
+            const current = document.body.getAttribute('data-theme');
+            const newTheme = current === 'light' ? 'dark' : 'light';
+            document.body.setAttribute('data-theme', newTheme);
+            localStorage.setItem('theme', newTheme);
+            themeBtn.textContent = newTheme === 'light' ? '🌙' : '☀️';
+        };
+
+        onAuthStateChanged(auth, async (user) => {
+            if (user) {
+                greeting.innerText = `Hello, ${user.displayName || 'Learner'}`;
+                
+                // Check Role for Admin Link
+                const userRef = doc(db, "users", user.uid);
+                const userSnap = await getDoc(userRef);
+                if (userSnap.exists() && userSnap.data().role === 'admin') {
+                    adminLink.style.display = 'block';
+                }
+
+                loadCategories();
+            } else {
+                window.location.href = '/login';
+            }
+        });
+
+        logoutBtn.onclick = () => signOut(auth);
+
+        async function loadCategories() {
+            try {
+                const querySnapshot = await getDocs(collection(db, "questions"));
+                const categories = new Set();
+                querySnapshot.forEach(doc => {
+                    categories.add(doc.data().category);
+                });
+
+                categoryGrid.innerHTML = '';
+                
+                // If no categories in Firebase yet, show some defaults or a message
+                if (categories.size === 0) {
+                   categoryGrid.innerHTML = '<p style="color:var(--text-muted); grid-column: 1/-1; text-align:center;">No categories added yet by Admin.</p>';
+                   return;
+                }
+
+                categories.forEach(cat => {
+                    const card = document.createElement('a');
+                    card.href = `/quiz?category=${encodeURIComponent(cat)}`;
+                    card.className = 'category-card';
+                    card.innerHTML = `
+                        <span class="category-icon">📝</span>
+                        <span class="category-name">${cat}</span>
+                    `;
+                    categoryGrid.appendChild(card);
+                });
+            } catch (e) {
+                console.error("Error loading categories:", e);
+            }
+        }
+    </script>
+</body>
+</html>

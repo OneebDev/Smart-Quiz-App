@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>QuizMaster - Live Quiz</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <script id="firebase-data" type="application/json">{{ config|tojson }}</script>
+    <script>const firebaseConfig = JSON.parse(document.getElementById('firebase-data').textContent);</script>
+</head>
+<body>
+    <script>
+        const savedTheme = localStorage.getItem('theme') || 'dark';
+        document.body.setAttribute('data-theme', savedTheme);
+    </script>
+    <div class="container" id="quiz-container">
+        <div class="timer" id="timer">Time Remaining: 10</div>
+        <div class="progress-bar">
+            <div class="progress-fill" id="progress"></div>
+        </div>
+
+        <div class="question-container">
+            <span class="question-text" id="question">Loading question...</span>
+            <div class="options-grid" id="options">
+                <!-- Options will be injected here -->
+            </div>
+        </div>
+
+        <button class="btn" id="next-btn" style="display: none;">Next Question</button>
+    </div>
+
+    <script type="module">
+        import { auth, db, onAuthStateChanged, doc, getDoc, collection, query, where, getDocs, addDoc, serverTimestamp } from "{{ url_for('static', filename='js/firebase-config.js') }}";
+
+        const category = "{{ category }}";
+        let questions = [];
+        let currentQuestionIndex = 0;
+        let score = 0;
+        let timer;
+        let timeLeft = 10;
+        let selectedAnswer = null;
+        let userName = '';
+        let userId = '';
+        let userAnswers = []; // Track detailed answers for score card
+
+        const questionEl = document.getElementById('question');
+        const optionsEl = document.getElementById('options');
+        const nextBtn = document.getElementById('next-btn');
+        const timerEl = document.getElementById('timer');
+        const progressEl = document.getElementById('progress');
+
+        // Auth check and load questions
+        onAuthStateChanged(auth, async (user) => {
+            if (!user) {
+                window.location.href = '/login';
+            } else {
+                userId = user.uid;
+                const userRef = doc(db, "users", user.uid);
+                const userSnap = await getDoc(userRef);
+                userName = userSnap.exists() ? userSnap.data().name : user.email;
+                await loadQuestions();
+            }
+        });
+
+        async function loadQuestions() {
+            try {
+                const q = query(collection(db, "questions"), where("category", "==", category));
+                const querySnapshot = await getDocs(q);
+                
+                questions = [];
+                querySnapshot.forEach((doc) => {
+                    questions.push({ id: doc.id, ...doc.data() });
+                });
+
+                if (questions.length === 0) {
+                    questionEl.textContent = `No questions available for ${category}. Please contact admin.`;
+                    return;
+                }
+
+                // Shuffle questions
+                questions.sort(() => Math.random() - 0.5);
+                showQuestion();
+            } catch (error) {
+                console.error("Error loading questions:", error);
+                questionEl.textContent = "Error loading questions. Please try again.";
+            }
+        }
+
+        function showQuestion() {
+            if (currentQuestionIndex >= questions.length) {
+                finishQuiz();
+                return;
+            }
+
+            const q = questions[currentQuestionIndex];
+            questionEl.textContent = q.question;
+            
+            optionsEl.innerHTML = '';
+            selectedAnswer = null;
+            nextBtn.style.display = 'none';
+
+            ['a', 'b', 'c', 'd'].forEach(opt => {
+                const btn = document.createElement('button');
+                btn.className = 'option-btn';
+                btn.textContent = q[`option_${opt}`];
+                btn.onclick = () => selectAnswer(opt, btn);
+                optionsEl.appendChild(btn);
+            });
+
+            // Update progress
+            const progress = ((currentQuestionIndex + 1) / questions.length) * 100;
+            progressEl.style.width = progress + '%';
+
+            // Start timer with question-specific duration or global setting
+            const questionTimer = q.timer || parseInt(localStorage.getItem('quizTimer') || '10');
+            startTimer(questionTimer);
+        }
+
+        function selectAnswer(answer, btn) {
+            if (selectedAnswer !== null) return; // Already answered
+            
+            selectedAnswer = answer;
+            clearInterval(timer);
+
+            const currentQuestion = questions[currentQuestionIndex];
+            const correctAnswer = currentQuestion.correct_answer;
+            
+            // Save detailed answer for score card
+            userAnswers.push({
+                question: currentQuestion.question,
+                userAnswer: answer || 'No Answer',
+                correctAnswer: correctAnswer,
+                isCorrect: answer === correctAnswer,
+                options: {
+                    a: currentQuestion.option_a,
+                    b: currentQuestion.option_b,
+                    c: currentQuestion.option_c,
+                    d: currentQuestion.option_d
+                }
+            });
+            
+            // Highlight correct and wrong answers
+            document.querySelectorAll('.option-btn').forEach((button, idx) => {
+                const optLetter = ['a', 'b', 'c', 'd'][idx];
+                if (optLetter === correctAnswer) {
+                    button.classList.add('correct');
+                }
+                if (optLetter === answer && answer !== correctAnswer) {
+                    button.classList.add('wrong');
+                }
+                button.disabled = true;
+            });
+
+            if (answer === correctAnswer) {
+                score++;
+            }
+
+            nextBtn.style.display = 'block';
+        }
+
+        function startTimer(duration) {
+            timeLeft = duration;
+            timerEl.textContent = `Time Remaining: ${timeLeft}`;
+            
+            timer = setInterval(() => {
+                timeLeft--;
+                timerEl.textContent = `Time Remaining: ${timeLeft}`;
+                
+                if (timeLeft <= 0) {
+                    clearInterval(timer);
+                    selectAnswer(null, null); // Auto-submit with no answer
+                }
+            }, 1000);
+        }
+
+        nextBtn.onclick = () => {
+            currentQuestionIndex++;
+            showQuestion();
+        };
+
+        async function finishQuiz() {
+            clearInterval(timer);
+            
+            // Save score with detailed answers to Firebase
+            try {
+                const scoreDoc = await addDoc(collection(db, "scores"), {
+                    userId: userId,
+                    userName: userName,
+                    category: category,
+                    score: score,
+                    total: questions.length,
+                    timestamp: serverTimestamp(),
+                    detailedAnswers: userAnswers // Save all detailed answers
+                });
+                
+                // Redirect with score document ID
+                window.location.href = `/result?score=${score}&total=${questions.length}&category=${encodeURIComponent(category)}&scoreId=${scoreDoc.id}`;
+            } catch (error) {
+                console.error("Error saving score:", error);
+                // Redirect even if save fails
+                window.location.href = `/result?score=${score}&total=${questions.length}&category=${encodeURIComponent(category)}`;
+            }
+        }
+    </script>
+</body>
+</html>
